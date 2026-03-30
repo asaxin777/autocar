@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>智慧小車控制系統</title>
+    <style>
+        body { background-color: #222; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        
+        /* 核心九宮格容器 */
+        .grid-container { 
+            display: grid; 
+            grid-template-columns: repeat(3, 1fr); 
+            grid-gap: 20px; 
+            max-width: 1200px; 
+            width: 95vw; 
+        }
+
+        .grid-item { 
+            background: #333; 
+            padding: 15px; 
+            border-radius: 15px; 
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5); 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+        }
+
+        /* 影像區縮放設定 */
+        .video-box img { 
+            width: 100%; 
+            border-radius: 8px; 
+            background: #000; 
+            height: 220px; 
+            object-fit: cover; 
+        }
+
+        /* PID 與日誌區：恢復為九宮格中的獨立單元或跨欄 */
+        .pid-display-box { 
+            grid-column: span 2; /* 讓中間這一排跨兩欄，保持畫面平衡 */
+            display: flex; 
+            flex-direction: row; 
+            gap: 20px; 
+            width: 100%; 
+            box-sizing: border-box;
+        }
+
+        .log-area { 
+            background: #111; 
+            color: #0f0; 
+            font-family: monospace; 
+            padding: 10px; 
+            height: 100px; 
+            width: 100%; 
+            overflow-y: auto; 
+            border-radius: 5px; 
+            font-size: 12px; 
+        }
+
+        .grid-layout { display: grid; grid-gap: 8px; }
+        .motor-grid { grid-template-columns: repeat(3, 80px); }
+        .servo-grid { grid-template-columns: repeat(3, 60px); }
+
+        button { 
+            width: 100%; 
+            border-radius: 8px; 
+            cursor: pointer; 
+            border: none; 
+            color: white; 
+            font-weight: bold; 
+            padding: 10px 0; 
+            transition: opacity 0.2s;
+        }
+        button:active { opacity: 0.7; }
+
+        .btn-auto { background-color: #ff9800; height: 45px; margin-bottom: 10px; font-size: 16px; }
+        .btn-pid { background-color: #28a745; }
+        
+        input[type="number"] {
+            background: #444;
+            border: 1px solid #666;
+            color: white;
+            padding: 4px;
+            border-radius: 4px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <h1>🚗 智慧小車控制面板</h1>
+    
+    <div class="grid-container">
+        <div class="grid-item video-box">
+            <h3>原始畫面</h3>
+            <img src="/video_original">
+        </div>
+        <div class="grid-item video-box">
+            <h3>車道分析</h3>
+            <img src="/video_edges">
+        </div>
+        <div class="grid-item">
+            <h3>🎮 馬達控制 (WASD)</h3>
+            <div class="motor-grid grid-layout">
+                <button style="background:#2d5a88" onmousedown="sendCmd('forward_left')" onmouseup="sendCmd('stop')">左前</button>
+                <button style="background:#4a4a4a" onmousedown="sendCmd('forward')" onmouseup="sendCmd('stop')">前進</button>
+                <button style="background:#2d5a88" onmousedown="sendCmd('forward_right')" onmouseup="sendCmd('stop')">右前</button>
+                <button style="background:#4a4a4a" onmousedown="sendCmd('left')" onmouseup="sendCmd('stop')">左轉</button>
+                <button style="background:#b33a3a" onclick="sendCmd('stop')">停</button>
+                <button style="background:#4a4a4a" onmousedown="sendCmd('right')" onmouseup="sendCmd('stop')">右轉</button>
+                <button style="background:#2d5a88" onmousedown="sendCmd('backward_left')" onmouseup="sendCmd('stop')">左後</button>
+                <button style="background:#4a4a4a" onmousedown="sendCmd('backward')" onmouseup="sendCmd('stop')">後退</button>
+                <button style="background:#2d5a88" onmousedown="sendCmd('backward_right')" onmouseup="sendCmd('stop')">右後</button>
+            </div>
+            <div style="width: 100%; margin-top: 15px; border-top: 1px solid #555; padding-top: 10px;">
+                <label>⚡ 速度調節: <span id="speed_val">35</span>%</label>
+                <input type="range" id="speed_slider" min="20" max="100" value="35" 
+                       style="width: 100%; cursor: pointer;" oninput="changeSpeed(this.value)">
+            </div>
+        </div>
+
+        <div class="grid-item pid-display-box">
+            <div style="flex: 1;">
+                <h3>⚙️ 自動駕駛調校</h3>
+                <button id="auto_btn" class="btn-auto" onclick="toggleAuto()">自動駕駛：關閉</button>
+                <div style="display:flex; gap:10px;">
+                    P:<input type="number" id="kp" value="0.5" step="0.1" style="width:45px">
+                    I:<input type="number" id="ki" value="0.001" step="0.001" style="width:55px">
+                    D:<input type="number" id="kd" value="0.1" step="0.01" style="width:45px">
+                </div>
+                <button class="btn-pid" onclick="updatePID()" style="margin-top:10px">同步 PID 參數</button>
+            </div>
+            <div style="flex: 1.5;">
+                <h3>📝 系統日誌</h3>
+                <div id="log" class="log-area">系統啟動中...</div>
+                <div style="margin-top:5px; color:#0f0">誤差: <span id="err_val">0</span> | 轉向值: <span id="st_val">0</span></div>
+            </div>
+        </div>
+
+        <div class="grid-item">
+            <h3>📷 鏡頭控制 (方向鍵)</h3>
+            <div class="servo-grid grid-layout">
+                <div></div><button style="background:#28a745" onmousedown="sendCmd('cam_up')">上</button><div></div>
+                <button style="background:#28a745" onmousedown="sendCmd('cam_left')">左</button>
+                <button style="background:#28a745" onclick="sendCmd('cam_center')">中</button>
+                <button style="background:#28a745" onmousedown="sendCmd('cam_right')">右</button>
+                <div></div><button style="background:#28a745" onmousedown="sendCmd('cam_down')">下</button><div></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='main.js') }}"></script>
+</body>
+</html>
