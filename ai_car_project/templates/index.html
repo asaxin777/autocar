@@ -1,152 +1,250 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <title>智慧小車控制系統</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Smart Car Dashboard</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
-        body { background-color: #222; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; }
-        
-        /* 核心九宮格容器 */
-        .grid-container { 
-            display: grid; 
-            grid-template-columns: repeat(3, 1fr); 
-            grid-gap: 20px; 
-            max-width: 1200px; 
-            width: 95vw; 
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: rgba(30, 41, 59, 0.7);
+            --accent-green: #10b981;
+            --accent-red: #ef4444;
+            --accent-yellow: #f59e0b;
+            --text-main: #f1f5f9;
+            --text-dim: #94a3b8;
         }
 
-        .grid-item { 
-            background: #333; 
-            padding: 15px; 
-            border-radius: 15px; 
-            box-shadow: 0 4px 10px rgba(0,0,0,0.5); 
-            display: flex; 
-            flex-direction: column; 
-            align-items: center; 
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
         }
 
-        /* 影像區縮放設定 */
-        .video-box img { 
-            width: 100%; 
-            border-radius: 8px; 
-            background: #000; 
-            height: 220px; 
-            object-fit: cover; 
-        }
-
-        /* PID 與日誌區：恢復為九宮格中的獨立單元或跨欄 */
-        .pid-display-box { 
-            grid-column: span 2; /* 讓中間這一排跨兩欄，保持畫面平衡 */
-            display: flex; 
-            flex-direction: row; 
-            gap: 20px; 
-            width: 100%; 
-            box-sizing: border-box;
-        }
-
-        .log-area { 
-            background: #111; 
-            color: #0f0; 
-            font-family: monospace; 
-            padding: 10px; 
-            height: 100px; 
-            width: 100%; 
-            overflow-y: auto; 
-            border-radius: 5px; 
-            font-size: 12px; 
-        }
-
-        .grid-layout { display: grid; grid-gap: 8px; }
-        .motor-grid { grid-template-columns: repeat(3, 80px); }
-        .servo-grid { grid-template-columns: repeat(3, 60px); }
-
-        button { 
-            width: 100%; 
-            border-radius: 8px; 
-            cursor: pointer; 
-            border: none; 
-            color: white; 
-            font-weight: bold; 
-            padding: 10px 0; 
-            transition: opacity 0.2s;
-        }
-        button:active { opacity: 0.7; }
-
-        .btn-auto { background-color: #ff9800; height: 45px; margin-bottom: 10px; font-size: 16px; }
-        .btn-pid { background-color: #28a745; }
-        
-        input[type="number"] {
-            background: #444;
-            border: 1px solid #666;
-            color: white;
-            padding: 4px;
-            border-radius: 4px;
+        /* 標題欄 */
+        header {
+            width: 100%;
+            padding: 20px;
             text-align: center;
+            background: rgba(15, 23, 42, 0.8);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 350px;
+            gap: 20px;
+            max-width: 1200px;
+            width: 95%;
+            padding: 20px;
+        }
+
+        /* 通用卡片樣式 */
+        .card {
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+        }
+
+        h2 {
+            margin-top: 0;
+            font-size: 1.2rem;
+            color: var(--text-dim);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* 影像監控區 */
+        .video-section img {
+            width: 100%;
+            height: auto;
+            border-radius: 12px;
+            background: #000;
+        }
+
+        /* 儀表板數值區 */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .stat-item {
+            text-align: center;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 12px;
+        }
+
+        .stat-label { font-size: 0.8rem; color: var(--text-dim); display: block; }
+        .stat-value { font-size: 1.5rem; font-weight: bold; font-family: 'Courier New', monospace; }
+
+        /* 交通燈號樣式 */
+        #light_val {
+            display: inline-block;
+            transition: all 0.3s ease;
+        }
+
+        /* 控制按鈕 */
+        .btn-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        button {
+            cursor: pointer;
+            border: none;
+            border-radius: 8px;
+            padding: 12px;
+            font-weight: bold;
+            transition: transform 0.1s, filter 0.2s;
+        }
+
+        button:active { transform: scale(0.98); }
+
+        #auto_btn {
+            background: #ff9800;
+            color: white;
+            font-size: 1.1rem;
+            height: 60px;
+        }
+
+        /* PID 設定區 */
+        .pid-controls {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .pid-input {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        input[type="number"] {
+            width: 60px;
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid #475569;
+            color: white;
+            padding: 5px;
+            border-radius: 4px;
+        }
+
+        /* 速度拉條 */
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--accent-green);
+        }
+
+        /* 日誌區 */
+        #log {
+            height: 150px;
+            background: rgba(0,0,0,0.4);
+            border-radius: 8px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 0.85rem;
+            overflow-y: auto;
+            color: #10b981;
+            border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+
+        @media (max-width: 900px) {
+            .container { grid-template-columns: 1fr; }
         }
     </style>
 </head>
 <body>
-    <h1>🚗 智慧小車控制面板</h1>
-    
-    <div class="grid-container">
-        <div class="grid-item video-box">
-            <h3>原始畫面</h3>
-            <img src="/video_original">
-        </div>
-        <div class="grid-item video-box">
-            <h3>車道分析</h3>
-            <img src="/video_edges">
-        </div>
-        <div class="grid-item">
-            <h3>🎮 馬達控制 (WASD)</h3>
-            <div class="motor-grid grid-layout">
-                <button style="background:#2d5a88" onmousedown="sendCmd('forward_left')" onmouseup="sendCmd('stop')">左前</button>
-                <button style="background:#4a4a4a" onmousedown="sendCmd('forward')" onmouseup="sendCmd('stop')">前進</button>
-                <button style="background:#2d5a88" onmousedown="sendCmd('forward_right')" onmouseup="sendCmd('stop')">右前</button>
-                <button style="background:#4a4a4a" onmousedown="sendCmd('left')" onmouseup="sendCmd('stop')">左轉</button>
-                <button style="background:#b33a3a" onclick="sendCmd('stop')">停</button>
-                <button style="background:#4a4a4a" onmousedown="sendCmd('right')" onmouseup="sendCmd('stop')">右轉</button>
-                <button style="background:#2d5a88" onmousedown="sendCmd('backward_left')" onmouseup="sendCmd('stop')">左後</button>
-                <button style="background:#4a4a4a" onmousedown="sendCmd('backward')" onmouseup="sendCmd('stop')">後退</button>
-                <button style="background:#2d5a88" onmousedown="sendCmd('backward_right')" onmouseup="sendCmd('stop')">右後</button>
-            </div>
-            <div style="width: 100%; margin-top: 15px; border-top: 1px solid #555; padding-top: 10px;">
-                <label>⚡ 速度調節: <span id="speed_val">35</span>%</label>
-                <input type="range" id="speed_slider" min="20" max="100" value="35" 
-                       style="width: 100%; cursor: pointer;" oninput="changeSpeed(this.value)">
-            </div>
-        </div>
 
-        <div class="grid-item pid-display-box">
-            <div style="flex: 1;">
-                <h3>⚙️ 自動駕駛調校</h3>
-                <button id="auto_btn" class="btn-auto" onclick="toggleAuto()">自動駕駛：關閉</button>
-                <div style="display:flex; gap:10px;">
-                    P:<input type="number" id="kp" value="0.5" step="0.1" style="width:45px">
-                    I:<input type="number" id="ki" value="0.001" step="0.001" style="width:55px">
-                    D:<input type="number" id="kd" value="0.1" step="0.01" style="width:45px">
-                </div>
-                <button class="btn-pid" onclick="updatePID()" style="margin-top:10px">同步 PID 參數</button>
-            </div>
-            <div style="flex: 1.5;">
-                <h3>📝 系統日誌</h3>
-                <div id="log" class="log-area">系統啟動中...</div>
-                <div style="margin-top:5px; color:#0f0">誤差: <span id="err_val">0</span> | 轉向值: <span id="st_val">0</span></div>
-            </div>
-        </div>
+<header>
+    <h1><i class="fas fa-robot"></i> AI Smart Car System</h1>
+</header>
 
-        <div class="grid-item">
-            <h3>📷 鏡頭控制 (方向鍵)</h3>
-            <div class="servo-grid grid-layout">
-                <div></div><button style="background:#28a745" onmousedown="sendCmd('cam_up')">上</button><div></div>
-                <button style="background:#28a745" onmousedown="sendCmd('cam_left')">左</button>
-                <button style="background:#28a745" onclick="sendCmd('cam_center')">中</button>
-                <button style="background:#28a745" onmousedown="sendCmd('cam_right')">右</button>
-                <div></div><button style="background:#28a745" onmousedown="sendCmd('cam_down')">下</button><div></div>
-            </div>
+<div class="container">
+    <!-- 左側：影像監控區 -->
+    <div class="main-content">
+        <div class="card video-section">
+            <h2><i class="fas fa-camera"></i> Live Feed</h2>
+            <img src="/video_feed" alt="Video Stream">
+        </div>
+        
+        <div class="card" style="margin-top: 20px;">
+            <h2><i class="fas fa-terminal"></i> System Logs</h2>
+            <div id="log"><div>[System] 伺服器已連線...</div></div>
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='main.js') }}"></script>
+    <!-- 右側：控制面板 -->
+    <div class="sidebar">
+        <!-- 狀態區 -->
+        <div class="card">
+            <h2><i class="fas fa-gauge-high"></i> Dashboard</h2>
+            <div class="stats-grid">
+                <div class="stat-item">
+                    <span class="stat-label">燈號</span>
+                    <span id="light_val" class="stat-value">NONE</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">車道誤差</span>
+                    <span id="err_val" class="stat-value">0.0</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">轉向角</span>
+                    <span id="st_val" class="stat-value">0.0</span>
+                </div>
+            </div>
+            
+            <button id="auto_btn" onclick="toggleAuto()" style="width: 100%;">
+                啟動自動駕駛
+            </button>
+        </div>
+
+        <!-- 速度與控制 -->
+        <div class="card" style="margin-top: 20px;">
+            <h2><i class="fas fa-tachometer-alt"></i> Dynamics</h2>
+            <div style="margin-bottom: 15px;">
+                <label class="stat-label">基礎速度: <span id="speed_val">35</span></label>
+                <input type="range" min="0" max="100" value="35" oninput="changeSpeed(this.value)">
+            </div>
+            
+            <div class="pid-controls">
+                <div class="pid-input">
+                    <span>Kp</span><input type="number" id="kp" value="0.5" step="0.1">
+                    <span>Ki</span><input type="number" id="ki" value="0.001" step="0.001">
+                    <span>Kd</span><input type="number" id="kd" value="0.1" step="0.01">
+                </div>
+                <button onclick="updatePID()" style="background: var(--accent-green); color: white;">
+                    更新 PID 參數
+                </button>
+            </div>
+        </div>
+
+        <!-- 操作提示 -->
+        <div class="card" style="margin-top: 20px; font-size: 0.8rem; color: var(--text-dim);">
+            <h2><i class="fas fa-keyboard"></i> Shortcut</h2>
+            <p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 控制移動</p>
+            <p><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 控制鏡頭</p>
+        </div>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='main.js') }}"></script>
 </body>
 </html>

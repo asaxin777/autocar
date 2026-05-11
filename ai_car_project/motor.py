@@ -72,7 +72,18 @@ class RobotControl:
         self.pca.set_servo_angle(self.top_ch, self.top_angle)
         self.pca.set_servo_angle(self.base_ch, self.base_angle)
 
-    def move(self, speed, direction='w'):
+    def move(self, speed, direction='w', duration=0):
+        """
+        控制小車移動
+        direction: 方向指令 (w, s, a, d, wa, wd, sa, sd, stop)
+        duration: 持續時間 (秒)，若為 0 則持續移動不自動停止
+        """
+        # --- 新增：停止指令處理 ---
+        if direction == 'stop':
+            self.stop()
+            return
+
+        # --- 原有的移動邏輯 ---
         if direction == 'w':
             self._drive('A', speed, 'fwd'); self._drive('B', speed, 'fwd')
             self._drive('C', speed, 'fwd'); self._drive_D(speed, 'fwd')
@@ -86,17 +97,22 @@ class RobotControl:
             self._drive('A', speed, 'fwd');  self._drive('C', speed, 'fwd')
             self._drive('B', speed, 'back'); self._drive_D(speed, 'back')
         elif direction == 'wa':
-            self._drive('A', 0, 'fwd');     self._drive('C', 0, 'fwd')
-            self._drive('B', speed, 'fwd'); self._drive_D(speed, 'fwd')
+            self._drive('A', 0, 'fwd');      self._drive('C', 0, 'fwd')
+            self._drive('B', speed, 'fwd');  self._drive_D(speed, 'fwd')
         elif direction == 'wd':
-            self._drive('A', speed, 'fwd'); self._drive('C', speed, 'fwd')
-            self._drive('B', 0, 'fwd');     self._drive_D(0, 'fwd')
-        elif direction == 'qa':
+            self._drive('A', speed, 'fwd');  self._drive('C', speed, 'fwd')
+            self._drive('B', 0, 'fwd');      self._drive_D(0, 'fwd')
+        elif direction == 'sa':
             self._drive('A', 0, 'back');     self._drive('C', 0, 'back')
             self._drive('B', speed, 'back'); self._drive_D(speed, 'back')
-        elif direction == 'qd':
+        elif direction == 'sd':
             self._drive('A', speed, 'back'); self._drive('C', speed, 'back')
             self._drive('B', 0, 'back');     self._drive_D(0, 'back')
+
+        # --- 新增：行動完後自動停止功能 ---
+        if duration > 0.2:
+            time.sleep(duration)
+            self.stop()
 
     def camera_move(self, action):
         step = 10

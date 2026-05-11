@@ -2,6 +2,9 @@
 let autoDrive = false;
 let pressedKeys = {};
 let lastAction = 'stop';
+let currentSpeed = 35; // 預設速度
+let statusInterval = null;
+let statusTimeout = null; // 改用變數儲存
 
 // --- 輔助功能：日誌更新 ---
 function addLog(msg) {
@@ -11,8 +14,6 @@ function addLog(msg) {
         log.scrollTop = log.scrollHeight;
     }
 }
-
-let currentSpeed = 35; // 預設速度
 
 // --- 速度調節功能 ---
 function changeSpeed(val) {
@@ -27,17 +28,52 @@ function changeSpeed(val) {
     });
 }
 
-// --- 新增：手動擷取狀態的函式 ---
+// --- 更新：擷取狀態與交通燈號的函式 ---
 function updateStatus() {
+    // 每次執行前先清除舊的，防止重疊
+    if (statusTimeout) clearTimeout(statusTimeout);
+
     fetch('/get_status')
         .then(response => response.json())
         .then(data => {
-            const errSpan = document.getElementById('err_val');
-            const stSpan = document.getElementById('st_val');
-            if (errSpan) errSpan.innerText = data.error.toFixed(1);
-            if (stSpan) stSpan.innerText = data.steering.toFixed(1);
+            // ... 你的 UI 更新邏輯 (errSpan, stSpan, lightSpan) ...
+            
+            // ⭐️ 關鍵：請求成功後，才預約 200ms 後的下一次請求
+            statusTimeout = setTimeout(updateStatus, 200);
         })
-        .catch(err => console.log("暫時無法取得小車狀態"));
+        .catch(err => {
+            console.log("暫時無法取得小車狀態");
+            // 失敗也要預約下次，但可以稍微延遲久一點
+            statusTimeout = setTimeout(updateStatus, 1000);
+        });
+}
+
+// 啟動點 (確保只啟動一次)
+window.onload = function() {
+    updateStatus(); 
+};
+// 輔助功能：燈號視覺化更新
+function updateLightUI(light) {
+    const lightSpan = document.getElementById('light_val');
+    if (!lightSpan) return;
+
+    // 清除舊樣式
+    lightSpan.style.color = "white";
+    lightSpan.style.padding = "2px 8px";
+    lightSpan.style.borderRadius = "4px";
+
+    if (light === 'red') {
+        lightSpan.style.backgroundColor = "#d32f2f"; // 紅色
+        if (autoDrive) addLog("偵測到紅燈：自動停止");
+    } else if (light === 'green') {
+        lightSpan.style.backgroundColor = "#388e3c"; // 綠色
+    } else if (light === 'yellow') {
+        lightSpan.style.backgroundColor = "#fbc02d"; // 黃色
+        lightSpan.style.color = "black";
+    } else {
+        lightSpan.style.backgroundColor = "#757575"; // 無訊號
+        lightSpan.innerText = "NONE";
+    }
 }
 
 // --- 修改後的 sendCmd ---
@@ -47,7 +83,6 @@ function sendCmd(action) {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'action=' + action
     }).then(() => {
-        // 當指令發送成功後，順便擷取一次最新的狀態
         updateStatus();
     });
 
@@ -62,6 +97,7 @@ function sendCmd(action) {
         updateAutoUI();
     }
 }
+
 // --- 自動駕駛切換 ---
 function toggleAuto() {
     autoDrive = !autoDrive;
@@ -76,7 +112,6 @@ function toggleAuto() {
     addLog(autoDrive ? "狀態切換: 自動巡線開啟" : "狀態切換: 回手動模式");
 }
 
-// 更新自動駕駛按鈕 UI
 function updateAutoUI() {
     const btn = document.getElementById('auto_btn');
     if (btn) {
@@ -103,15 +138,12 @@ function updatePID() {
 // --- 鍵盤監聽邏輯 ---
 document.addEventListener('keydown', (e) => {
     const key = e.key.toLowerCase();
-    
-    // 1. 小車 WASD
     if (['w', 'a', 's', 'd'].includes(key)) {
         pressedKeys[key] = true;
         updateMovement();
     } 
-    // 2. 鏡頭方向鍵
     else if (e.key.startsWith('Arrow')) {
-        e.preventDefault(); // 防止網頁捲動
+        e.preventDefault();
         const camMap = {
             'ArrowUp': 'cam_up',
             'ArrowDown': 'cam_down',
@@ -130,18 +162,16 @@ document.addEventListener('keyup', (e) => {
     }
 });
 
-// 計算組合鍵狀態
 function updateMovement() {
     let action = 'stop';
-
-    if (pressedKeys['w'] && pressedKeys['a']) action = 'forward_left';
-    else if (pressedKeys['w'] && pressedKeys['d']) action = 'forward_right';
-    else if (pressedKeys['s'] && pressedKeys['a']) action = 'backward_left';
-    else if (pressedKeys['s'] && pressedKeys['d']) action = 'backward_right';
-    else if (pressedKeys['w']) action = 'forward';
-    else if (pressedKeys['s']) action = 'backward';
-    else if (pressedKeys['a']) action = 'left';
-    else if (pressedKeys['d']) action = 'right';
+    if (pressedKeys['w'] && pressedKeys['a']) action = 'wa';
+    else if (pressedKeys['w'] && pressedKeys['d']) action = 'wd';
+    else if (pressedKeys['s'] && pressedKeys['a']) action = 'sa';
+    else if (pressedKeys['s'] && pressedKeys['d']) action = 'sd';
+    else if (pressedKeys['w']) action = 'w';
+    else if (pressedKeys['s']) action = 's';
+    else if (pressedKeys['a']) action = 'a';
+    else if (pressedKeys['d']) action = 'd';
 
     if (action !== lastAction) {
         sendCmd(action);
@@ -149,3 +179,19 @@ function updateMovement() {
     }
 }
 
+// --- 新增：定時同步狀態 ---
+// 每 200ms 自動更新一次儀表板狀態（包含紅綠燈）
+function startStatusLoop() {
+    // ⭐️ 核心修正：如果已經有計時器在跑，先清除它，確保永遠只有一個
+    if (statusInterval) {
+        clearInterval(statusInterval);
+    }
+    
+    statusInterval = setInterval(updateStatus, 200); // 設為 200ms (一秒 5 次)
+    console.log("狀態更新計時器已啟動");
+}
+
+// 確保頁面載入時只呼叫一次
+window.onload = function() {
+    startStatusLoop();
+};

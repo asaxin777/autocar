@@ -2,25 +2,32 @@ import cv2
 import numpy as np
 import threading
 import time
+import base64
 from flask import Flask, render_template, request, Response, jsonify
+
+# 引入所有功能模組
 from motor import RobotControl
 from picamera2 import Picamera2
 from lane_detector import LaneDetector
 from pid_controller import PID
+from traffic_detector import TrafficDetector
 
-# --- 初始化組件 ---
 app = Flask(__name__)
+
+# --- 沿用你的初始化名稱 ---
 car = RobotControl()
-detector = LaneDetector()
+lanedetector = LaneDetector()
 lane_pid = PID(Kp=0.5, Ki=0.001, Kd=0.1)
+# 初始化交通號誌偵測器
+traffic_detector = TrafficDetector(model_path='traffic_best.pt')
 
 # 相機設定
 picam2 = Picamera2()
 picam2.configure(picam2.create_preview_configuration(main={"size": (640, 480)}))
 picam2.start()
 
-# --- 全域變數 ---
-status_data = {"error": 0.0, "steering": 0.0}
+# --- 沿用你的全域變數 ---
+status_data = {"error": 0.0, "steering": 0.0, "light": "none"}
 current_original_jpg = None
 current_edges_jpg = None
 is_auto_pilot = False  # 預設為手動模式
@@ -28,126 +35,150 @@ base_speed = 35        # 自動巡線基礎速度
 
 car.camera_move('cam_center')
 
-# --- 核心影像處理與自動駕駛執行緒 ---
-def gen_frames():
-    global current_original_jpg, current_edges_jpg, status_data
+# --- 核心邏輯處理 ---
+
+def main_loop():
+    """
+    主要處理迴圈：負責影像抓取、AI 辨識、PID 計算與硬體控制
+    """
+    global current_original_jpg, current_edges_jpg, status_data, is_auto_pilot
+    
     while True:
-        try:
-            # 1. 擷取影像
-            frame = picam2.capture_array()
-            frame = cv2.flip(frame, -1)
-            
-            # 2. 車道偵測 (獲取處理後的影像與誤差值)
-            # 假設 detector 返回 processed_img 和相對於中心(320)的 error
-            processed_img, error = detector.process_frame(frame)
-            
-            # 3. PID 計算轉向值
-            steering_value = lane_pid.update(error)
-            
-            # 4. 更新網頁狀態數據
-            status_data["error"] = error
-            status_data["steering"] = steering_value
+        # 1. 取得 Picamera2 原始影像
+        frame_data = picam2.capture_array()
+        if frame_data is None:
+            continue
+    
+        # 影像轉換 (RGB 轉 BGR 給 OpenCV/YOLO 使用)
+        frame = cv2.cvtColor(frame_data, cv2.COLOR_RGB2BGR)        
 
-            # 5. 如果開啟自動駕駛，直接控制馬達
-            if is_auto_pilot:
-                car.steer(base_speed, steering_value)
-
-            # 6. 編碼影像供串流使用
-            ret1, buf1 = cv2.imencode('.jpg', frame)
-            if ret1: current_original_jpg = buf1.tobytes()
-            
-            ret2, buf2 = cv2.imencode('.jpg', processed_img)
-            if ret2: current_edges_jpg = buf2.tobytes()
-
-        except Exception as e:
-            print(f"影像處理發生錯誤: {e}")
-            time.sleep(0.1)
+        # --- 在這裡加入翻轉程式碼 ---
+        # 0 表示沿著 X 軸翻轉 (上下顛倒)
+        # 1 表示沿著 Y 軸翻轉 (左右反轉)
+        # -1 表示同時上下左右翻轉
+        frame = cv2.flip(frame, -1) 
+        # -------------------------        
+        # 2. 執行交通號誌偵測
+        # 回傳標註後的影像及偵測到的物件清單 (包含 red, green, yellow)[cite: 7]
+        annotated_frame, detections = traffic_detector.process_frame(frame)
+        light_status = traffic_detector.get_status(detections) # 取得主要燈號[cite: 7]
+        status_data["light"] = light_status
+        
+        # 3. 執行車道線偵測
+        lane_frame, lane_info = lanedetector.process_frame(annotated_frame)
+        
+        # 修改後的邏輯：判斷 lane_info 是字典還是直接的數值
+        if isinstance(lane_info, dict):
+            error = lane_info.get('error', 0.0)
+        else:
+            # 如果 lanedetector 直接回傳 offset (float)，則直接賦值
+            error = float(lane_info)
+        
+        status_data["error"] = error
+        
+        # 4. 自動駕駛控制邏輯
+        if is_auto_pilot:
+            if light_status == 'red':
+                car.stop()
+                print("偵測到紅燈：停車")
+            elif light_status == 'green':
+                # 強制給予一個速度，忽略巡線測試看看
+                steering = lane_pid.update(error)
+                car.steer(base_speed, steering)
+                print(f"偵測到綠燈：前進中，轉向: {steering}")
+            else:
+                # 黃燈或無燈號
+                steering = lane_pid.update(error)
+                car.steer(base_speed * 0.5, steering)
+        
+        # --- 5. 更新影像流 (轉為 JPG 供前端顯示) ---
+        _, buffer_orig = cv2.imencode('.jpg', lane_frame)
+        current_original_jpg = buffer_orig.tobytes()
+        
+        # 修改這裡：先判斷 lane_info 是否為字典，再尋找 edges
+        if isinstance(lane_info, dict) and 'edges' in lane_info:
+            _, buffer_edges = cv2.imencode('.jpg', lane_info['edges'])
+            current_edges_jpg = buffer_edges.tobytes()
+        else:
+            # 如果 lane_info 只是數字或沒有 edges，就不更新邊緣影像
+            current_edges_jpg = None
+        time.sleep(0.2) # 控制迴圈頻率，避免 CPU 滿載
 
 # 啟動背景執行緒
-threading.Thread(target=gen_frames, daemon=True).start()
+t = threading.Thread(target=main_loop, daemon=True)
+t.start()
 
-# --- Flask 路由設定 ---
+# --- Flask 路由與 API ---
+@app.route('/control', methods=['POST'])
+def control():
+    # 這裡使用 request.form 因為 main.js 用的是 url-encoded 格式
+    action = request.form.get('action')
+    
+    # 指令對應表，將前端指令轉回 motor.py 辨識的字串
+    cmd_map = {
+        'forward': 'w', 'backward': 's', 'left': 'a', 'right': 'd',
+        'forward_left': 'wa', 'forward_right': 'wd',
+        'backward_left': 'sa', 'backward_right': 'sd',
+        'stop': 'stop'
+    }
+    direction = cmd_map.get(action, action)
+
+    if direction == 'stop':
+        car.stop()
+    elif 'cam' in direction:
+        car.camera_move(direction)
+    else:
+        # 確保這裡不要加 duration，否則 time.sleep 會卡死整個 Flask
+        car.move(base_speed, direction)
+        
+    return jsonify({"status": "ok"})# 修正 main.js 呼叫的自動駕駛路由
+@app.route('/autocar', methods=['POST'])
+def autocar():
+    global is_auto_pilot
+    # 這裡配合您的 main.js 切換邏輯
+    is_auto_pilot = not is_auto_pilot
+    if not is_auto_pilot:
+        car.stop()
+    return jsonify({"is_auto_pilot": is_auto_pilot})
+
+# 處理速度同步
+@app.route('/update_speed', methods=['POST'])
+def update_speed():
+    global base_speed
+    base_speed = int(request.form.get('speed', 35))
+    return jsonify({"speed": base_speed})
+
 @app.route('/')
 def index():
     return render_template('index.html')
 
-@app.route('/control', methods=['POST'])
-def control():
-    global is_auto_pilot, base_speed
-    action = request.form.get('action')
-    
-    # 這裡使用 base_speed 作為移動基準速度
-    if action in ['forward', 'backward', 'left', 'right', 'stop', 'forward_left', 'forward_right', 'backward_left', 'backward_right']:
-        is_auto_pilot = False
-        if action == 'forward':          car.move(base_speed, 'w')
-        elif action == 'backward':       car.move(base_speed, 's')
-        elif action == 'left':           car.move(base_speed, 'a')
-        elif action == 'right':          car.move(base_speed, 'd')
-        elif action == 'stop':           car.stop()
-        elif action == 'forward_left':   car.move(base_speed, 'wa')
-        elif action == 'forward_right':  car.move(base_speed, 'wd')
-        # ... 其他組合鍵以此類推 ...
-    
-    elif action in ['cam_up', 'cam_down', 'cam_left', 'cam_right', 'cam_center']:
-        car.camera_move(action)
-    return 'OK'
+def gen_video():
+    """串流影像生成器"""
+    while True:
+        if current_original_jpg is not None:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + current_original_jpg + b'\r\n')
+        time.sleep(0.2) # 約 20 FPS
 
-@app.route('/update_speed', methods=['POST'])
-def update_speed():
-    global base_speed
-    new_speed = request.form.get('speed')
-    if new_speed:
-        base_speed = int(new_speed)
-        return f"速度已更新為: {base_speed}"
-    return "Error", 400
+@app.route('/video_feed')
+def video_feed():
+    return Response(gen_video(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
-@app.route('/autocar', methods=['POST'])
-def autocar():
+@app.route('/toggle_auto', methods=['POST'])
+def toggle_auto():
+    """切換自動駕駛模式"""
     global is_auto_pilot
-    action = request.form.get('action')
-    if action == 'auto_toggle':
-        is_auto_pilot = not is_auto_pilot
-        if not is_auto_pilot: car.stop() # 關閉時停止馬達
-        return f"Auto Mode: {'ON' if is_auto_pilot else 'OFF'}"
-    return 'Unknown Action'
-
-@app.route('/update_pid', methods=['POST'])
-def update_pid():
-    try:
-        lane_pid.Kp = float(request.form.get('kp'))
-        lane_pid.Ki = float(request.form.get('ki'))
-        lane_pid.Kd = float(request.form.get('kd'))
-        lane_pid.integral = 0 
-        return f"PID Updated: P={lane_pid.Kp} I={lane_pid.Ki} D={lane_pid.Kd}"
-    except Exception as e:
-        return str(e), 400
+    data = request.json
+    is_auto_pilot = data.get('auto', False)
+    if not is_auto_pilot:
+        car.stop()
+    return jsonify({"is_auto_pilot": is_auto_pilot})
 
 @app.route('/get_status')
 def get_status():
+    """提供給前端 JavaScript 的狀態介面"""
     return jsonify(status_data)
 
-# --- 視訊串流生成器 ---
-def stream_gen(source_type):
-    while True:
-        data = current_original_jpg if source_type == 'raw' else current_edges_jpg
-        if data:
-            yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + data + b'\r\n')
-        time.sleep(0.05)
-
-@app.route('/video_original')
-def video_original():
-    return Response(stream_gen('raw'), mimetype='multipart/x-mixed-replace; boundary=frame')
-
-@app.route('/video_edges')
-def video_edges():
-    return Response(stream_gen('edges'), mimetype='multipart/x-mixed-replace; boundary=frame')
-
-# --- 主程式進入點 ---
 if __name__ == '__main__':
-    try:
-        app.run(host='0.0.0.0', port=5000, threaded=True)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        car.stop()
-        picam2.stop()
+    # 注意：debug=False 才能確保多執行緒正常運作
+    app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
